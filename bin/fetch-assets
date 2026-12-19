@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -eu
+
+cd "$(dirname "$0")/.."
+revision=d2226ce30967ea8374661c899b552fd8832bf459
+archive_root="scaling-book-$revision"
+marker="assets/.upstream-$revision"
+styles=(
+  _sass/font-awesome/_variables.scss
+  _sass/tabler-icons/tabler-icons-outline.scss
+  _sass/tabler-icons/tabler-icons.scss
+)
+
+if [ -f "$marker" ] && [ -f "${styles[0]}" ] && [ -f "${styles[1]}" ] && [ -f "${styles[2]}" ]; then
+  exit 0
+fi
+if [ -e assets ] && [ ! -f "$marker" ]; then
+  printf '%s\n' 'assets 已存在，无法确认其上游版本。请先移走该目录。' >&2
+  exit 1
+fi
+
+staging="$(mktemp -d ./.upstream-assets.XXXXXXXX)"
+trap 'rm -rf "$staging"' EXIT
+
+curl --fail --location --silent --show-error --retry 2 \
+  "https://codeload.github.com/jax-ml/scaling-book/tar.gz/$revision" \
+  --output "$staging/source.tar.gz"
+tar -xzf "$staging/source.tar.gz" -C "$staging" --strip-components 1 \
+  "$archive_root/assets" "${styles[@]/#/$archive_root/}"
+
+for file in "${styles[@]}"; do
+  install -m 644 "$staging/$file" "$file"
+done
+if [ ! -f "$marker" ]; then
+  touch "$staging/$marker"
+  mv "$staging/assets" assets
+fi

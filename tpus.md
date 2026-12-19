@@ -97,7 +97,7 @@ TPU本质上是一个专注于矩阵乘法（称为TensorCore）的计算核心�
 * **VPU**（向量处理单元）执行通用数学运算，如ReLU激活函数或向量间的逐元素加法/乘法，归约运算（如求和）也在此完成。<a href="#appendix-a-more-on-tpu-internals">附录A</a>提供更详细说明。
 * **VMEM**（向量存储器）是TensorCore内的片上暂存器，紧邻计算单元。其容量远小于HBM（例如TPU v5e为128 MiB），但对MXU的带宽高得多。VMEM的工作方式类似CPU的L1/L2缓存，但容量更大且由程序员控制。HBM中的数据需先复制到VMEM才能进行计算。
 
-**TPU在矩阵乘法方面极其高效**。这既是其核心功能也是其优势所在。[TPU v5p](https://cloud.google.com/tpu/docs/v5p#system_architecture)作为迄今最强大的TPU之一，单核可实现`2.5e14` bf16 FLOPs/秒，单芯片可达`5e14` bf16 FLOPs/秒。由8960个芯片组成的Pod集群可实现4 exaFLOPs/s的bf16算力，这相当于世界顶级超级计算机的性能规模。<d-footnote>TPU及其脉动阵列能成为强大硬件加速器的关键在于：矩阵乘法是少数计算复杂度为$O(n^3)$而数据量仅为$O(n^2)$的算法之一，这使得普通ALU极易受计算能力而非内存带宽的瓶颈限制。</d-footnote>
+**以下以 TPU v5p 为算例。**[TPU v5p](https://cloud.google.com/tpu/docs/v5p#system_architecture)作为迄今最强大的TPU之一，单核可实现`2.5e14` bf16 FLOPs/秒，单芯片可达`5e14` bf16 FLOPs/秒。由8960个芯片组成的Pod集群可实现4 exaFLOPs/s的bf16算力，这相当于世界顶级超级计算机的性能规模。<d-footnote>TPU及其脉动阵列能成为强大硬件加速器的关键在于：矩阵乘法是少数计算复杂度为$O(n^3)$而数据量仅为$O(n^2)$的算法之一，这使得普通ALU极易受计算能力而非内存带宽的瓶颈限制。</d-footnote>
 
 上图还包含SMEM和标量单元等其他组件，主要用于控制流处理（详见<a href="#appendix-a-more-on-tpu-internals">附录A</a>），并非理解关键。而HBM则是重要且直观的组件：
 
@@ -128,6 +128,12 @@ TPU本质上是一个专注于矩阵乘法（称为TensorCore）的计算核心�
 {% include figure.liquid path="assets/img/pcie.png" class="img-fluid" %}
 
 **PCIe带宽有限：** 类似HBM$\leftrightarrow$VMEM链路，CPU$\leftrightarrow$HBM的PCIe连接具有特定带宽，限制了主机内存与HBM间的数据传输速率。例如TPU v4的PCIe带宽为单向16GB/秒，比HBM慢近100倍。虽然*可以*向主机（CPU）内存加载/卸载数据，但速度较慢。
+### TPU7x（Ironwood）补充
+
+原书后续修订加入了 TPU7x。它采用 `256 × 256` 的 MXU 脉动阵列，原书示例中每 4 个周期能处理 `bf16[8,256] @ bf16[256,256]`，并以 FP32 累加。旧款 TPU 的矩阵大小、时钟频率与计算周期不同，估算时请使用对应代际的参数。资料来源：[原书 TPU 章节](https://jax-ml.github.io/scaling-book/tpus/)。
+
+Google Cloud 当前规格给出的 ICI 单链路双向带宽为 200 GB/s。每块芯片有六条 ICI 链路，完整 Pod 最多 9,216 块芯片。小于 64 芯片的切片是没有回绕链路的网格；从 `4 × 4 × 4` 芯片开始，可以用光交换机连接成带回绕的三维环面。实际串联耗时还取决于拿到的切片形状。资料来源：[Google Cloud TPU7x](https://docs.cloud.google.com/tpu/docs/tpu7x#supported-configurations)。
+
 ## TPU Networking
 在Pod中，芯片通过ICI网络相互连接。在旧一代产品（TPU v2和TPU v3）、推理芯片（如TPU v5e）以及Trillium（TPU v6e）中，ICI（“芯片间互连”，inter-chip interconnects）连接了4个最近的邻居（通过边缘链接形成二维环面）。TPU v4和TPU v5p则连接到最近的6个邻居（形成三维环面）。请注意，这些连接**不**经过主机，而是芯片之间的直连。
 
@@ -196,7 +202,7 @@ TPU v5e和Trillium的Pod由一个单一的 `16x16` 二维环面组成，沿任�
 | **TPU v5p** |             9.0e10             |           1.8e11            |
 | **TPU v5e** |             4.5e10             |           9.0e10            |
 | **TPU v6e** |             9.0e10             |           1.8e11            |
-| **TPU7x**   |             9.0e10             |           1.8e11            |
+| **TPU7x**   |             1.0e11             |           2.0e11            |
 
 我们同时列出了单向（单向）带宽和双向带宽（bidi bandwidth），因为单向带宽更贴近硬件实际情况，而双向带宽在涉及完整环路（full ring）的方程中出现频率更高。<d-footnote>双向带宽（bidi bandwidth）是指沿着单条链路在两个方向上可传输的总字节数，或者等效地，指单个TPU沿特定轴向外发送的总字节数（假设能有效利用两条链路）。当我们拥有一个完整的环路时——即在特定轴上存在环绕连接时——这一假设成立。对于推理芯片，当拥有完整的16轴时成立；对于训练芯片（v*p系列），当轴的大小是4的倍数时成立。我们倾向于使用双向带宽，因为它在涉及双向通信的计算中频繁出现。</d-footnote>
 
@@ -295,7 +301,7 @@ $$\max\{T_{\text{math}}, T_{\text{comms}}\} = \max\left\{\frac{1.3 \times 10^{8}
 
 <h3 markdown=1 class="next-section">第二部分到此结束！关于涵盖分片和跨TPU通信的第三部分，请[点击这里](../sharding)。</h3>
 ## Appendix
-### 附录 A：深入探讨TPU内部构造
+### 附录 A：深入探讨TPU内部构造 {#appendix-a-more-on-tpu-internals}
 
 本节将更深入地探讨TPU的内部工作原理。除特别说明外，我们将以TPU v5p的规格为基准进行介绍。
 
@@ -329,7 +335,7 @@ VPU是TPU的向量算术核心。它由一个二维SIMD向量机（即**VPU**本
 
 从这个角度看，单个标量核心控制着一个VPU（包含4096个ALU）、4个MXU、2个XLU以及多个DMA引擎。控制与计算资源高度不对称的特性是硬件效率的来源之一，但也限制了以任何有意义的方式进行数据相关向量化的能力。
 
-### 附录 B：脉动阵列如何工作？
+### 附录 B：脉动阵列如何工作？ {#appendix-b-how-does-a-systolic-array-work}
 
 TPU MXU的核心是一个`128x128`的脉动阵列（TPU v6e为`256x256`）。在完全饱和的情况下，脉动阵列每8个时钟周期可执行一次`bf16[8,128] @ bf16[128,128] -> f32[8,128]`<d-footnote>如果你不熟悉这种表示法，它的意思是：将一个元素为bfloat16的`8x128`矩阵乘以一个元素为bfloat16的`128x128`矩阵，并将结果存储在一个元素为float32的`8x128`矩阵中。</d-footnote>矩阵乘法。
 

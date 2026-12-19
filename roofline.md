@@ -135,7 +135,7 @@ $$\begin{equation}
 
 当 $N\rightarrow\infty$ 时。因此点积的算术强度为 $\frac{1}{2}$，换言之，点积每加载一个字节执行 0.5 次浮点运算。这意味着我们的算术强度低于硬件的算术强度，我们将是通信受限的。<d-footnote>上面的 240 这个数字在这里不是正确的比较对象，因为正如你将在下一节看到的，点积是在 VPU 上执行的，而不是 MXU。TPU v5p VPU 每核大约能执行 7e12 FLOPs/秒，因此其临界强度约为 3，这意味着在这里我们仍然有些通信受限。无论如何，我们的强度低且恒定这一事实意味着在大多数硬件上很难达到计算受限。</d-footnote>
 
-### 可视化屋顶线
+### 可视化屋顶线 {#visualizing-rooflines}
 
 我们可以使用**屋顶线图（roofline plot）** 来可视化存储器和计算之间的权衡关系，该图将算法在硬件上可达到的峰值 FLOPs/s（吞吐量，y轴）与该算法的算术强度（x轴）绘制在一起。这是一个对数坐标图示例：
 
@@ -143,7 +143,7 @@ $$\begin{equation}
 
 上图中，随着强度从左到右增加，我们首先看到算法性能（FLOPs/s）呈线性增长，直到达到硬件的临界算术强度，对于 TPU v5e 是 240。任何强度低于此值的算法都将是带宽（BW）受限的，并受限于峰值存储器带宽（红色部分显示）。任何位于右侧的算法将充分利用我们的 FLOPs（绿色部分显示）。这里，算法 1 是通信受限的，仅使用了总硬件 FLOPs/s 的一部分。算法 2 是计算受限的。我们通常可以通过提高算法的算术强度或增加可用的存储器带宽（从 BW1 移动到 BW2）来提高算法性能。
 
-### 矩阵乘法
+### 矩阵乘法 {#matrix-multiplication}
 
 让我们看看我们即将最喜欢的算法：矩阵乘法（也称为 matmul）。我们写作 $X * Y \rightarrow Z$，其中 $X$ 形状为 $\text{bf16}[B, D]$，$Y$ 形状为 $\text{bf16}[D, F]$，$Z$ 形状为 $\text{bf16}[B, F]$。执行此矩阵乘法需要加载 $2DF + 2BD$ 字节，执行 $2BDF$ FLOPs，并将 $2BF$ 字节写回。<d-footnote>技术上我们执行 $BF \times (2D - 1)$ FLOPs，但这足够接近。这来源于 $BDF$ 次乘法和 $BF * (D-1)$ 次加法。第 4 节有更多细节。</d-footnote> <d-footnote>尽管矩阵乘法的输出技术上是 float32，但我们通常在复制回 HBM 之前向下转换为 bfloat16。</d-footnote> 因此：
 
@@ -167,7 +167,7 @@ $$\begin{equation}
 
 这附带了一些值得注意的注意事项，我们将在下面的问题中探讨，特别是关于量化（例如，如果我们量化激活但仍执行全精度 FLOPs），但这是一个值得记住的好规则。对于 GPU，这个数字略高（接近 300），但通常结论相同。当我们[将一个大矩阵乘法分解为更小的矩阵乘法](https://docs.jax.dev/en/latest/pallas/tpu/matmul.html#your-first-matrix-multiplication-kernel)时，分块大小（tile sizes）也很重要。<d-footnote>当我们执行一个大矩阵乘法时，我们需要将其分解为适合 VMEM/SMEM/TMEM（更高带宽的片上存储器）的小块。这导致我们需要多次加载数据块，因此说我们只加载 $O(N^2)$ 字节不再完全正确。考虑一个 $(m, k) \cdot (k, n)$ 的矩阵乘法，其分块大小为 $bm$, $bk$, $bn$。设 $tm = m / bm$，等等。那么总 FLOPs 为 $2 \cdot tm \cdot tn \cdot tk \cdot bm \cdot bn \cdot bk$，总字节数为 $2 \cdot tm \cdot tn \cdot (tk \cdot (bm \cdot bk + bk \cdot bn) + bm \cdot bn)$。忽略最后一项，我们得到强度为 $bm \cdot bn / (bm + bn)$，这与上面的类似。</d-footnote> 我们将在[下一节](../tpus)中讨论更低层次的 GPU 和 TPU 细节。
 
-### 网络通信屋顶线
+### 网络通信屋顶线 {#network-communication-rooflines}
 
 我们到目前为止讨论的所有屋顶线都是存储器带宽屋顶线，_且都在单个芯片内_。这不应被视为规则。事实上，我们在本书中关注的大多数屋顶线都涉及芯片间的通信：通常是涉及分布在多个 TPU 上的矩阵的矩阵乘法。
 

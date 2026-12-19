@@ -96,7 +96,7 @@ _styles: >
 
 请注意，分片后的数组与未分片数组具有相同的 *全局* 或 *逻辑形状*，例如 `(4, 128)`，但它还有一个 *设备本地形状*，如 `(2, 64)`，这表示每个 TPU 实际持有的字节大小（上图中每个 TPU 持有总数组的 ¼）。现在，我们将此推广到任意数组。
 
-### 统一的分片符号表示
+### 统一的分片符号表示 {#a-unified-notation-for-sharding}
 
 我们使用一种 *命名轴符号* 的变体来描述张量 *如何* 以块的形式分布在各设备上：我们假设存在一个二维或三维的设备网格，称为 **设备网格**，其中每个轴都被赋予了 **网格轴名称**，**例如 X、Y 和 Z**。通过描述数组每个命名维度在物理网格轴上的划分方式，我们就能指定矩阵数据在设备网格上的布局。我们将这种分配方案称为 **分片**。
 
@@ -150,7 +150,7 @@ $A[I_X, J_Y]$ 表示 **I** 逻辑轴已在 **X** 网格轴上被划分，**J** �
 
 {% enddetails %}
 
-### 如何在代码中描述？
+### 如何在代码中描述？ {#how-do-we-describe-this-in-code}
 
 到目前为止，我们一直避免谈论代码，但现在是一个抢先了解的好机会。JAX 使用一种命名分片语法，它与我们上面描述的抽象语法非常匹配。我们将在[第 10 节](../jax-stuff)中详细讨论，这里先快速预览一下。你可以在一个 [Google Colab](https://colab.research.google.com/drive/15cxw66eABwZPG-V4QFmbLfiykPFf_gaP?usp=sharing) 中尝试，并对结果进行性能分析，以了解 JAX 如何处理不同的分片。这段代码片段做了 3 件事：
 
@@ -263,7 +263,7 @@ A_{10}B_{00} + A_{11}B_{10} & A_{10}B_{01} + A_{11}B_{11}
 
 您可以将这些视为需要遵循的规则，但理解这些规则成立的原因及其开销大小也很有价值。我们现在将详细讨论每一种情况。
 
-### 情况 1：两个乘数都没有分片的收缩维度
+### 情况 1：两个乘数都没有分片的收缩维度 {#case-1-neither-multiplicand-has-a-sharded-contracting-dimension}
 
 **引理：** 当对分片矩阵进行乘法时，计算是有效的，并且输出遵循输入的分片方式，*除非*收缩维度被分片或两个矩阵沿同一轴分片。例如，下面的运算完全没问题
 
@@ -282,7 +282,7 @@ $$\begin{align*}
 
 因为 **A** 和 **B** 都没有分片的收缩维度 **J**，我们可以简单地对输入执行本地分块矩阵乘法，其结果*已经*按照期望的输出分片方式分片了。当两个乘数都有非收缩维度沿相同轴分片时，情况就不再如此了（有关详细信息，请参见[无效分片](#case-4-both-multiplicands-have-a-non-contracting-dimension-sharded-along-the-same-axis)部分）。
 
-### 情况 2：一个乘数有分片的收缩维度
+### 情况 2：一个乘数有分片的收缩维度 {#case-2-one-multiplicand-has-a-sharded-contracting-dimension}
 
 让我们考虑当一个输入 **A** 沿收缩的 **J** 维度分片，而 **B** 完全复制时该怎么做：
 
@@ -328,7 +328,7 @@ $$T_{total} = \frac{V}{W_\text{ici}}$$
 
 请注意，这**不依赖于 $X$**！这相当惊人，因为这意味着即使我们的 TPU 只是局部连接，连接的局部性也无关紧要。我们只是受限于每个链路的速度。
 
-<p markdown=1 class="takeaway">**要点：** 在吞吐量受限的情况下执行全收集（或全归约（ReduceScatter）或全归约（AllReduce））时，实际的通信时间仅取决于数组的大小和可用带宽，而与我们的数组分片在多少个设备上无关！</p>
+<p markdown=1 class="takeaway">**要点：** 在吞吐量受限的情况下执行全收集（或归约散射（ReduceScatter）或全归约（AllReduce））时，实际的通信时间仅取决于数组的大小和可用带宽，而与我们的数组分片在多少个设备上无关！</p>
 
 **关于 ICI 延迟的说明：** 每次跳过 ICI 链路都会有一些固有的开销，与数据量无关。这通常在 1us 左右。这意味着当我们的数组 $$A$$ 非常小，每跳耗时少于 1us 时，我们可能会进入"延迟受限"模式，此时计算时间_确实_依赖于 $X$。
 
@@ -358,7 +358,14 @@ $$T_{total} = \max \left[ \frac{T_{min} \cdot \sum_{i} |X_i|}{2}, \frac{V}{W_\te
 
 其中 $$\sum_i \lvert X_i \rvert / 2$$ 是 TPU 网格中最长路径的长度。
 
-<b markdown=1 style
+### 情况 3：两个乘数都沿收缩维度分片 {#case-3-both-multiplicands-have-sharded-contracting-dimensions}
+
+若矩阵 $A[I,J_X]$ 和 $B[J_X,K]$ 在相同设备持有同一段收缩维度 $J_X$，每台设备可直接相乘。得到的 $[I,K]$ 仍只是对该段 $J_X$ 的部分和。输出若要复制，就沿 $X$ 执行 AllReduce；若下游需要沿输出的一维分片，可以用 ReduceScatter 得到分片结果。
+
+### 情况 4：两个乘数的非收缩维度沿同一网格轴分片 {#case-4-both-multiplicands-have-a-non-contracting-dimension-sharded-along-the-same-axis}
+
+若 $A[I_X,J]$ 与 $B[J,K_X]$ 同时沿 $X$ 分片，本地只能得到匹配分片的块，其他输出块需要来自别的设备的输入。一个办法是先收集其中一个乘数。例如，收集 $B$ 得到 $B[J,K]$ 后，每台设备可算出完整的输出行分片 $C[I_X,K]$。也可以收集 $A$ 得到输出列分片。选择哪一边时，应比较要移动的字节数以及后续算子需要的布局。
+
 ## A Deeper Dive into TPU Communication Primitives
 前文四个案例已介绍了执行分片矩阵乘法所用的几种“核心通信原语”：
 
@@ -368,7 +375,7 @@ $$T_{total} = \max \left[ \frac{T_{min} \cdot \sum_{i} |X_i|}{2}, \frac{V}{W_\te
 
 还有一种在混合专家（MoE）模型及其他计算中常见的核心通信原语需要介绍：**AllToAll**。
 
-### 最终通信原语：AllToAll
+### 最终通信原语：AllToAll {#our-final-communication-primitive-the-alltoall}
 
 最后一个基本的集合通信原语——在考虑分片矩阵乘法时不会自然出现，但在实践中频繁使用的——是 **AllToAll** 集合通信，更精确地说，是一种特殊的*分片转置*或重分片操作。例如：
 
@@ -386,7 +393,7 @@ $$T_\text{comms per AllToAll} = \frac{V \cdot \max(A, B, C, ...)}{4 \cdot N \cdo
 
 *附注：如果你想对这一结论有个大致的推导，可以从一个一维环面 $\mathbb{Z} / N\mathbb{Z}$ 开始。如果随机选择源节点和目标节点，它们之间的平均跳数约为 N / 4，由此得到开销 $(V \cdot N) / (4 * N)$。现在考虑 N 维环面，每个轴基本上是独立的。每个节点持有 $1 / N$ 字节的数据，平均需要 $\max(A, B, C, …) / 4$ 跳才能将其数据送达。你也可以从分频带宽的角度推导：在 AllToAll 中，网格的每一半将其一半的数据（$V / 4$ 字节）发送到另一半。最窄的分频带垂直于最长轴，跨越 $2 \cdot N / \max(A, B, …)$ 条链路（考虑两个切割平面，包括环绕），单向带宽为 $N \cdot W_\text{ici} / \max(A, B, …)$。两相除即得上述公式。*
 
-### 深入探讨 ReduceScatter
+### 深入探讨 ReduceScatter {#more-about-the-reducescatter}
 
 ReduceScatter 是一个比其表面看起来更基础的操作，因为它实际上是 AllGather 的导数，反之亦然。即，如果在前向传播中我们有：
 
@@ -439,7 +446,7 @@ A[I, J_X] \cdot_{LOCAL} B[J_X, K] \rightarrow &\ C[I, K] \{ U_X \} \\
 
 注意，ReduceScatter 会*引入*一个分片维度，因此在这种情况下，它自然可以在命名的 **I** 或 **K** 维度上自由选择分片。在使用 ReduceScatter 时，我们通常需要决定*在哪个*命名维度上引入新的分片（尽管选择通常由更大的建模上下文决定）。这就是为什么我们使用语法 **ReduceScatter<sub>X,K</sub>** 来指定要分片的轴。
 
-### 如何重叠矩阵乘法的通信与计算
+### 如何重叠矩阵乘法的通信与计算 {#how-to-overlap-matmul-communication-with-compute}
 
 正如我们在[第 1 部分](../roofline)所讨论的，我们通常假设，如果通信足够快，总能将通信与某些有用的计算重叠。本节中的集合通信通常可以与矩阵乘法计算本身重叠，但实现这一点并不简单。我们使用的算法称为**集合矩阵乘法**，最初由 [Wang 等人](https://dl.acm.org/doi/pdf/10.1145/3567955.3567959)描述。以下是展示如何实现这种重叠的简化动画：
 
@@ -489,13 +496,13 @@ $$T_{\text{每次AllGather或ReduceScatter的通信时间}} = \frac{\text{数据
 
 {% enddetails %}
 
-**问题 2 [AllGather 延迟]**：在 TPU v4p 4x4x4 分片上，网格为 `Mesh({'X': 4, 'Y': 4, 'Z': 4})`，$B=1024$ 且 $D=4096$ 使用 bfloat16 格式时，$\text{AllGather}_X([B_X, D_Y])$ 需要多长时间？$$\text{AllGather}_{XY}([B_X, D_Y])$$ 需要多长时间？$$\text{AllReduce}_Z([B_X, D_Y] \{U_Z \})$$ 又需要多长时间？
+**问题 2 [AllGather 延迟]**：在 TPU v4 4x4x4 分片上，网格为 `Mesh({'X': 4, 'Y': 4, 'Z': 4})`，$B=1024$ 且 $D=4096$ 使用 bfloat16 格式时，$\text{AllGather}_X([B_X, D_Y])$ 需要多长时间？$$\text{AllGather}_{XY}([B_X, D_Y])$$ 需要多长时间？$$\text{AllReduce}_Z([B_X, D_Y] \{U_Z \})$$ 又需要多长时间？
 
 {% details 点击查看答案 %}
 
 由于我们拥有完整的 `4x4x4` 立方体，所有轴上都有环形链路，因此我们有 9e10 双向带宽可供使用。
 
-1. 因为只在一个轴上收集，另一个轴是分片的，所以我们实际上是在 1 个轴上收集 $2BD / Y$ 字节。*如果你考虑沿 Y 轴的单个分片，沿 X 的 AllGather 看起来就像是对 1/Y 字节的未分片 AllGather。* 由于 TPU v4p 的 ICI 带宽为 9e10 字节/秒双向，这将花费 $2BD / (\text{9e10} \cdot Y) = 2 \cdot 1024 \cdot 4096 / (\text{9e10} \cdot 4) = 23 \mu s$。
+1. 因为只在一个轴上收集，另一个轴是分片的，所以我们实际上是在 1 个轴上收集 $2BD / Y$ 字节。*如果你考虑沿 Y 轴的单个分片，沿 X 的 AllGather 看起来就像是对 1/Y 字节的未分片 AllGather。* 由于 TPU v4 的 ICI 带宽为 9e10 字节/秒双向，这将花费 $2BD / (\text{9e10} \cdot Y) = 2 \cdot 1024 \cdot 4096 / (\text{9e10} \cdot 4) = 23 \mu s$。
 
 2. 我们拥有比之前多一倍的带宽，但我们在 AllGather 整个数组，所以 `T = 2BD / (2 * W) = 2*1024*4096 / (2 * 9e10) = 46us`。这远低于 4us 的延迟下限（每跳 1us），所以我们没问题。
 
@@ -503,11 +510,11 @@ $$T_{\text{每次AllGather或ReduceScatter的通信时间}} = \frac{\text{数据
 
 {% enddetails %}
 
-**问题 3 [延迟受限的 AllGather]**：假设我们正在执行 $\text{AllGather}_X([B_X])$，但 $B$ 非常小（例如 128）。在 TPU v4p 4x4x4 分片上，网格为 `Mesh({'X': 4, 'Y': 4, 'Z': 4})`，使用 bfloat16 格式时，这应该需要多长时间？*提示：你可能处于延迟受限状态。*
+**问题 3 [延迟受限的 AllGather]**：假设我们正在执行 $\text{AllGather}_X([B_X])$，但 $B$ 非常小（例如 128）。在 TPU v4 4x4x4 分片上，网格为 `Mesh({'X': 4, 'Y': 4, 'Z': 4})`，使用 bfloat16 格式时，这应该需要多长时间？*提示：你可能处于延迟受限状态。*
 
 {% details 点击查看答案 %}
 
-我们的 bfloat16 数组总共仅使用 256 字节，每台设备 64 字节。由于我们在 TPU v4p 上有一个大小为 4 的轴，我们有一个环形链路，因此我们可以双向发送数组。使用 `4.5e10` 的单向带宽，每跳大约需要 `64 / 4.5e10 ~ 0`，所以我们肯定处于延迟受限状态。计算跳数，我们可以在仅 2 跳内完成整个收集，因此大约 2us 是一个很好的估计。
+我们的 bfloat16 数组总共仅使用 256 字节，每台设备 64 字节。由于我们在 TPU v4 上有一个大小为 4 的轴，我们有一个环形链路，因此我们可以双向发送数组。使用 `4.5e10` 的单向带宽，每跳的数据传输耗时约 1.4 ns，所以我们肯定处于延迟受限状态。计算跳数，我们可以在仅 2 跳内完成整个收集，因此大约 2us 是一个很好的估计。
 
 {% enddetails %}
 
@@ -539,7 +546,7 @@ $$T_\text{comms for Strategy 2} < T_\text{math for Strategy 1} \Leftrightarrow \
 
 {% enddetails %}
 
-**问题 5 [最小延迟]**：假设我想在 TPU v4p 4x4x4 上执行矩阵乘法 $A[I, J] \cdot_J B[J, K] \to C[I, K]$，并实现尽可能低的延迟。假设输入可以任意分片，但结果应该是完全复制的。我的输入应该如何分片？总 FLOPs 和通信时间是多少？
+**问题 5 [最小延迟]**：假设我想在 TPU v4 4x4x4 上执行矩阵乘法 $A[I, J] \cdot_J B[J, K] \to C[I, K]$，并实现尽可能低的延迟。假设输入可以任意分片，但结果应该是完全复制的。我的输入应该如何分片？总 FLOPs 和通信时间是多少？
 
 {% details 点击查看（部分）答案 %}
 
@@ -590,4 +597,20 @@ $$T_\text{comms for Strategy 2} < T_\text{math for Strategy 1} \Leftrightarrow \
 
 1. 首先计算外积，将结果存储在 $$O[N, K]: o_{kj} = \sum_i a_{ki} b_{ij}$$。请注意，重复的索引不是被收缩的那个，因为我们正在执行外积。这里的求和范围跨越我们正在使用的特定设备上存储的 i 值集合。例如，如果我们有一个大小为 16 的收缩轴和 4 个设备，那么在设备 0 上，i 的范围是 {0, 1, 2, 3}；在设备 1 上，i 的范围是 {4, 5, 6, 7}；在设备 2 上，i 的范围是 {8, 9, 10, 11}；在设备 3 上，i 的范围是 {12, 13, 14, 15}。然后对存在于每个设备上的 $O[N, K]$ 的部分和执行 AllReduce，以形成完整的 $O[N, K]$。
 2. 我们可以在步骤 2 中不执行 AllReduce，而是执行更便宜的 ReduceScatter，沿任一轴：$[N, K] \\{ U_X \\} \to [N_X, K]$ 或 $[N, K] \\{ U_X \\} \to [N, K_X]$。
-3. 如上文主要文本所述，执行 AllGather 的成本（当我们受吞吐量限制时）与 ReduceScatter 的成本相同；它仅由我们正在处理的完整矩阵的大小决定。因此，在 gather-then-matmul 算法中，这扩展为 $NM$（因为我们在 $\text{AllGather}$ $A$）；在 matmul-then-reduce-scatter 算法中，这扩展为 NK（因为我们在 reduce-scatter $O$）。因此，两种算法的通信成本
+3. 如上文主要文本所述，执行 AllGather 的成本（当我们受吞吐量限制时）与 ReduceScatter 的成本相同；它仅由我们正在处理的完整矩阵的大小决定。因此，在 gather-then-matmul 算法中，这扩展为 $NM$（因为我们在 $\text{AllGather}$ $A$）；在 matmul-then-reduce-scatter 算法中，这扩展为 NK（因为我们在 reduce-scatter $O$）。因此，两种算法的通信成本由要移动的元素数决定。输入大而输出小时，先局部相乘再归约散射更省通信。比较实际耗时还要用每种方案的分片布局计算每跳传输量和延迟。
+
+{% enddetails %}
+
+**问题 10 · 环上的 AllToAll**：设一个 $N \times N$ 矩阵的行均匀分布在 $D$ 个设备上，且 $D$ 整除 $N$。AllGather 会复制完整矩阵，AllToAll 则把行分片改成列分片。请分别计算单向环与双向环上每条链路的传输量，并解释带宽受限时两者耗时为何不同。双向 AllToAll 的估算可取偶数 $D$。
+
+{% details 点击查看推导提示 %}
+
+- **单向 AllGather**：每跳转发一个包含 $N^2/D$ 个元素的行分片。共 $D-1$ 跳，每条链路承担 $N^2(1-1/D)$ 个元素。归约散射把数据保留在对应分片，同样有这样的传输规模。
+- **单向 AllToAll**：每个目的端只需一个行分片中的 $N^2/D^2$ 个元素。不同目的端的距离为 $0$ 到 $D-1$ 跳。把距离加总后，每条链路的负载为 $N^2(D-1)/(2D)$，是单向 AllGather 的一半。
+- **双向环**：AllGather 向两个方向传播分片，使每个方向承担约一半流量。AllToAll 还可以对不同目的端选更短的方向，偶数 $D$ 时平均距离从约 $D/2$ 降为 $D/4$，且流量由双向分摊。假设链路速率相同、负载平衡且只看传输时间，双向 AllToAll 的耗时约为双向 AllGather 的四分之一。小张量还要另计每跳延迟。
+
+[英文修订](https://github.com/jax-ml/scaling-book/commit/93c9a722f4a11d8abfd8145fb7fd6075c33f6ea9)
+
+{% enddetails %}
+
+<h3 markdown=1 class="next-section">继续阅读第 4 节：[Transformer 数学](../transformers/)。</h3>

@@ -154,7 +154,7 @@ $$\text{In}[B, D_Y] \cdot_D W_\text{in}[D, F_Y] \cdot_F W_\text{out}[F_Y, D] \ri
 
 $$\text{In}[L_Z, B, D][i] \cdot_D W_\text{in}[L_Z, D, F][i] \cdot_F W_\text{out}[L_Z, F, D][i] \rightarrow \text{Out}[L_Z, B, D][i]$$
 
-### 数据并行
+### 数据并行 {#data-parallelism}
 
 **语法：** $$\text{In}[B_X, D] \cdot_D W_\text{in}[D, F] \cdot_F W_\text{out}[F, D] \rightarrow \text{Out}[B_X, D]$$
 
@@ -229,7 +229,31 @@ $$\begin{align}
 \frac{B}{X} > \frac{C}{W_\text{ici}}.
 \end{align}$$
 
-结论是，为了在数据并行下保持计算受限，我们需要每设备批处理大小 $$B / X$$ 超过ICI操作强度 $C / W_\text{ici}$。这最终是以下事实的结果：计算时间随每设备批处理大小而增加，而通信时间与此量无关（因为我们正在传输模型权重）。请注意 $B/X > C/W_\text{ici}$ 条件与单设备计算受限规则 $B > 240$ 的相似性；在那种情况下，规则也
+结论是，为了在数据并行下保持计算受限，我们需要每设备批处理大小 $$B / X$$ 超过ICI操作强度 $C / W_\text{ici}$。这最终是以下事实的结果：计算时间随每设备批处理大小而增加，而通信时间与此量无关（因为我们正在传输模型权重）。这里的阈值由互连带宽给出；单设备推理章节中类似的批次阈值则使用 HBM 带宽。
+
+### 完全分片数据并行（FSDP） {#fully-sharded-data-parallelism-fsdp}
+
+纯数据并行在每块设备上保留完整权重。FSDP 沿数据并行轴存放权重与优化器状态分片，计算某层前临时对该层权重做 AllGather。只保留计算所需的一层参数，可以明显降低常驻内存。反向传播也需要相应层的权重，累积后的梯度用 ReduceScatter 返回各自的分片，再由每块设备更新自己持有的参数。估算时，应把前向和反向各自所需的权重收集计入通信，并区分能与前后算子重叠的部分与关键路径。
+
+### 张量并行 {#tensor-parallelism}
+
+每层的两个大矩阵可以按中间宽度 $F$ 分给不同设备。第一个矩阵各自生成一部分中间激活；第二个矩阵沿同一分片维度收缩，得到部分和。若要保留全输出，就要归约；若下一层能接收分片，则可用 ReduceScatter 把归约和输出分片合并。通信主要随激活量而变化，提高批次会同时增大计算和激活传输，能支持多少路张量并行仍受 $F$、芯片算力和互连带宽限制。
+
+### 组合 FSDP 和张量并行 {#combining-fsdp-and-tensor-parallelism}
+
+若网格为 $X \times Y$，让 $X$ 承担 FSDP、$Y$ 承担张量并行。各设备只计算本地 token 与本地权重块的乘积，权重收集和激活收集分别出现在不同轴上。固定设备总数后，增加 $X$ 会减少单个数据分片的 token 数，增加 $Y$ 则减少本地矩阵宽度。选择方案时，把候选的 $X,Y$ 限制在硬件网格允许的因子上，逐一计算峰值内存和通信长度。若可重叠的通信超过计算，继续增加设备也可能得不到线性收益。
+
+### 流水线并行 {#pipelining}
+
+将相邻层划到不同阶段，让微批次逐段推进。阶段间只传入下一段所需的激活或梯度，空闲气泡则取决于阶段数、微批次数与调度。在理想的等时前向流水线里，$P$ 个阶段处理 $M$ 个微批次需要 $M+P-1$ 个时间槽。训练还要考虑反向、保存激活和每段计算不平衡。比较方案时报告有效吞吐与峰值内存，再用阶段时间线检查哪个阶段使其他阶段等待。
+
+### 跨 Pod 扩展 {#scaling-across-pods}
+
+同一 Pod 内的 ICI 与跨 Pod 的数据中心网络（DCN）有不同的带宽和拓扑。跨域传输前先在域内处理能局部完成的归约，再估计跨域需要搬运的数据总量。例子采用 v5p 的链路口径，纯数据并行跨 Pod 的批次阈值约 73,000 个 token。使用别的硬件、并行度或重叠策略时，应从本地算力与实际出口带宽重新估算。
+
+[原书第 5 节及修订](https://github.com/jax-ml/scaling-book/blob/d2226ce30967ea8374661c899b552fd8832bf459/training.md)
+
+
 ## Takeaways from LLM Training on TPUs
 * 提高并行度或减小批次大小（batch size）都会加剧通信瓶颈（communication-bound），因为这些操作减少了每个芯片的计算量。
 
@@ -268,19 +292,19 @@ $$
 \text{DP} & 4BDF/X + 8BDF/X & 0 + 8DF \\
 \text{FSDP} & 4BDF/X + 8BDF/X & 4DF + 8DF \\
 \text{TP} & 4BDF/Y + 8BDF/Y & 4BD + 4BD \\
-\text{FSDP + TP} & 4BDF/(XY) + 8BDF/(XY) & (4BD/X + 4DF/Y) + (8BD/X + 8DF/Y) \\
+\text{FSDP + TP} & 4BDF/(XY) + 8BDF/(XY) & (4BD/X + 4DF/Y) + (4BD/X + 8DF/Y) \\
 \hline
 \end{array}$$
 
 * 纯数据并行很少适用，因为模型及其优化器状态占用的内存约为参数量的10倍。这意味着通常只能在内存中容纳数十亿参数。
 
-* 当$$\text{每分片批次大小} < C / W$$（网络算术强度）时，数据并行和FSDP会达到通信瓶颈。对于ICI网络，该阈值为2550；对于DCN网络，约为71000。增加并行轴数可提升此阈值。
+* 当$$\text{每分片批次大小} < C / W$$（网络算术强度）时，数据并行和FSDP会达到通信瓶颈。对于ICI网络，该阈值为2550；对于DCN网络，约为73,000。增加并行轴数可提升此阈值。
 
 * 当$$\lvert Y\rvert > F / 2550$$时，张量并行达到通信瓶颈。**对于大多数模型，临界点在8-16路并行。** 该限制与批次大小无关。
 
 * 混合FSDP+张量并行可将批次大小降至$$2550^2 / 2F \approx 100$$，这是极低的阈值。
 
-* 跨Pod的数据并行需保证每个Pod至少约71000的批次大小，否则会受限于DCN网络带宽。
+* 跨Pod的数据并行需保证每个Pod至少约 73,000 个 token 的批次大小，否则会受限于DCN网络带宽。
 
 * 基本上，若批次足够大或模型足够小，情况就很简单：可采用数据并行或跨DCN的FSDP+数据并行。中间状态才是需要精细优化的场景。
 ## Some Problems to Work
@@ -298,7 +322,7 @@ $$
 
 LLaMA-2 具有独立的嵌入矩阵和输出矩阵，以及一个门控 MLP 块。
 
-**问题 1：** LLaMA-2 13B 有多少个参数（我知道这很简单，但算一下）？*请注意，正如在[Transformer 数学](../transformers)中一样，LLaMA-3 有 3 个大的 FFW 矩阵，其中两个是上投影，一个是下投影。在本节中，我们忽略了两个“门控”einsum 矩阵，但它们的行为与本节中的 W<sub>in</sub> 相同。*
+**问题 1：** LLaMA-2 13B 有多少个参数（我知道这很简单，但算一下）？*请注意，正如在[Transformer 数学](../transformers)中一样，LLaMA-2 有 3 个大的 FFW 矩阵，其中两个是上投影，一个是下投影。在本节中，我们忽略了两个“门控”einsum 矩阵，但它们的行为与本节中的 W<sub>in</sub> 相同。*
 
 {% details 点击这里查看答案。 %}
 
@@ -339,7 +363,7 @@ LLaMA-2 具有独立的嵌入矩阵和输出矩阵，以及一个门控 MLP 块�
 
 <h3 markdown=1 class="next-section">第 5 部分到此结束！第 6 部分将把这些内容应用于真实的 LLaMA 模型，[请点击这里](../applied-training)！</h3>
 ## Appendix
-### 附录 A：推导反向传播通信
+### 附录 A：推导反向传播通信 {#appendix-a-deriving-the-backward-pass-comms}
 
 前文我们将 Transformer 层的前向传播简化为 Out[B, D] = In[B, D] *<sub>D</sub> W<sub>in</sub>[D, F] *<sub>F</sub> W<sub>out</sub>[F, D]。如何推导反向传播所需的通信？
 
@@ -360,4 +384,5 @@ $$\frac{dL}{dX} = \frac{dL}{dY}\frac{dY}{dX} = \left(\frac{dL}{dY}\right) A^T$$
 
 </div>
 
-请注意，这些公式是数学表述，未涉及分片（sharding）。反向传播的任务是计算这四个量。因此，要确定所需的通信，我们只需获取上述四个方程中所有待进行矩阵乘法的量（Tmp、dOut、W<sub>out</sub>、W<sub>in</sub>）的分片方式——这些由我们的并行化方案（parallelization scheme）指定——然后运用分片矩阵乘法（sharded matmuls）的规则来推断需要执行哪些通信。注意，dOut 的分片方式与 Out 相同。
+请注意，这些公式是数学表述，未涉及分片（sharding）。反向传播的任务是计算这四个量。因此，要确定所需的通信，我们只需获取上述四个方程中所有待进行矩阵乘法的量（Tmp、dOut、W<sub>out</sub>、W<sub>in</sub>）的分片方式——这些由并行方案指定。根据各输入的分片方式应用上一章的矩阵乘法规则，沿分片的收缩维度归约局部结果。输出梯度 dOut 与前向输出 Out 使用相同的分片布局。
+定——然后运用分片矩阵乘法（sharded matmuls）的规则来推断需要执行哪些通信。注意，dOut 的分片方式与 Out 相同。
