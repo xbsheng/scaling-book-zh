@@ -117,7 +117,7 @@ _styles: >
 
 我们很快会看到，<b style="color: red;">预填充</b>和<b style="color: blue;">生成</b>是非常不同的任务——Transformer推理实际上是披着伪装的两项任务！与训练相比，KV缓存也是一个新颖且重要的复杂性来源。
 
-### 我们到底想要优化什么？
+### 我们到底想要优化什么？ {#what-do-we-actually-want-to-optimize}
 
 在进一步深入之前，值得强调推理的一个全新方面：延迟。在训练期间，我们只关心吞吐量（**每芯片**每秒处理的token总数），而在推理期间，我们必须关注生成token的速度（包括**首token延迟 (Time To First Token, TTFT)** 和**逐token延迟**）。例如：
 
@@ -137,7 +137,7 @@ _styles: >
 
 在接下来的几个部分，我们将在预填充和生成的背景下逐一审视这些操作，并探讨什么可能会成为性能的瓶颈。在单个加速器内部，我们是计算受限还是内存受限？我们要强调预填充和生成的答案会有多么不同。
 
-### 线性运算：什么限制了我们？
+### 线性运算：什么限制了我们？ {#linear-operations-what-bottlenecks-us}
 
 所有的线性运算在概念上都是相同的，无论它们位于MLP块还是注意力块中。它们的算术强度取决于批大小。我们在[第1节](../roofline)中做过这个数学计算，但值得重复一遍。让我们看一个形状为$\text{bf16[B, D]}$的批次乘以一个形状为$\text{bf16[D, F]}$的矩阵的单次矩阵乘法。这可能是大的MLP块（$W_\text{in}$或$W_\text{out}$）或较小的注意力投影之一（$W_Q$, $W_K$, $W_V$, $W_O$）。要进行这个矩阵乘法，我们需要将这两个数组从HBM加载到MXU，执行乘法，然后将结果写回HBM。如前所述，我们有：
 
@@ -172,7 +172,7 @@ $$\begin{align*}
 
 **请注意，这个具体数字会因量化方式和硬件类型而异。** 加速器通常能以较低精度提供更多算力。例如，如果我们有int8参数但以bf16进行计算，临界批大小会降至120。如果激活值和参数都是int8，它会跳回240，因为TPUv5e能提供400 TOPs/s的int8 x int8算力。
 
-### 那注意力机制呢？
+### 那注意力机制呢？ {#what-about-attention}
 
 当我们看点积注意力操作时，情况变得更加复杂，特别是因为我们必须考虑KV缓存。让我们只看一个使用纯多头注意力机制的注意力头。在单次Flash Attention融合中，我们<d-footnote>我们在这里做了相当程度的简化，忽略了在应用softmax、掩码等操作中的非矩阵乘法浮点运算。这些操作应该与计算或HBM读取重叠，但在某些TPU世代上实现这一点可能并非易事。虽然这些细节不改变主要信息（即KV缓存通常是内存带宽受限的），但值得注意。</d-footnote>：
 
@@ -196,7 +196,22 @@ $$S \gg T = 1 \implies \frac{ST}{S+T} \approx 1$$
 
 <p markdown=1 class="takeaway">**要点：** 在预填充期间，对于任何合理的序列长度（大约 $\gt 480$ 个token），注意力机制通常是计算受限的；而在生成期间，我们的算术强度很低且恒定，因此总是内存带宽受限。</p>
 
-*从概念上讲，为什么会这样？* 主要是因为在模型的线性部分，参数（内存带宽密集型组件）被许多批次项复用，所以我们是计算受限的。然而，每个批次项
+*从概念上讲，为什么会这样？* 主要是因为在模型的线性部分，参数（内存带宽密集型组件）被许多批次项复用，所以我们是计算受限的。每条序列的 KV 缓存由其历史决定，增加批次时，注意力的缓存读取量也随之增长。
+
+### 延迟和吞吐的理论下限 {#theoretical-estimates-for-llm-latency-and-throughput}
+
+先分别估算浮点运算时间、从 HBM 读取权重与 KV 缓存的时间，以及设备之间的通信时间。在可重叠的理想情形下，最慢的一项决定一步的理论下限；存在依赖时，还要把无法重叠的阶段计入关键路径。多个请求共用同一次权重读取时，批量吞吐可提高。单个请求的每 token 延迟则还要算上排队和每轮解码时间。
+
+### KV 缓存的内存预算 {#what-about-memory}
+
+缓存容量随层数、KV 头数、头维度、已缓存 token 数以及元素字节数增长。K 和 V 各有一份，所以同样形状要乘 2。部署前可按「每个序列每个 token」计算，再乘同时服务的序列长度总和。给缓存留空间时还要扣掉权重、工作区和运行时开销，注意实际长度不一会影响可同时接纳的请求数量。
+
+### 用 LLaMA 2-13B 做估算 {#modeling-throughput-and-latency-for-llama-2-13b}
+
+若只以 BF16 存约 130 亿参数，权重本身就约占 26 GB（十进制）。长上下文会进一步增加每次解码要读取的 KV 数据。尝试分别扩大批次和增大序列长度，比较它们各增加多少缓存和通信。测量时区分首 token 时间、每个请求的 token 速度与整机合计吞吐，再与 Roofline 的理想下限比较。
+
+[原书第 7 节的分析与算例](https://github.com/jax-ml/scaling-book/blob/d2226ce30967ea8374661c899b552fd8832bf459/inference.md)
+
 ## Tricks for Improving Generation Throughput and Latency
 自原始[《Attention is All You Need》论文](https://arxiv.org/abs/1706.03762)发表以来，已开发出多种提升模型效率的技术，其中许多专门针对KV缓存（KV cache）。总体而言，较小的KV缓存更利于提升生成阶段的批量大小（batch size）和上下文长度（context length）而不损害延迟性能，并能简化Transformer周边系统（如请求缓存）的运作。若暂不考虑质量影响，我们可以观察到以下技术：
 
@@ -225,7 +240,7 @@ $$S \gg T = 1 \implies \frac{ST}{S+T} \approx 1$$
 ## Distributing Inference Over Multiple Accelerators
 到目前为止，我们一直略过了如何扩展到单个芯片之外的问题。遵循[第5节](../training)的方法，让我们探讨可供选择的不同策略及其权衡。一如既往，我们将分别考察预填充（prefill）和生成（generation）阶段。
 
-### 预填充
+### 预填充 {#prefill}
 
 从屋顶线模型（roofline）的角度来看，**预填充几乎与训练相同**，几乎所有相同的技术和权衡都适用——模型并行（Megatron parallelism）、序列分片（用于足够长的上下文）、流水线（pipelining），甚至完全分片数据并行（FSDP）都是可行的！你只需要保留KV缓存（KVs）以便稍后进行生成。与训练中一样，增加芯片数量可以为我们提供更多的FLOPs/秒（可能降低首次输出延迟TTFT），但也会增加通信开销（可能降低每芯片的吞吐量）。
 
@@ -236,7 +251,7 @@ $$S \gg T = 1 \implies \frac{ST}{S+T} \approx 1$$
 
 <p markdown=1 class="takeaway">**要点：** 在预填充期间，几乎所有在训练期间有效的分片方式都可以正常工作。进行模型并行直到ICI约束，然后进行序列并行。</p>
 
-### 生成
+### 生成 {#generation}
 
 生成比预填充更为复杂。一方面，获得较大的批处理大小（batch size）更困难，因为我们需要将许多请求组合在一起。延迟目标更低。这些共同意味着我们通常更加受限于内存带宽（memory-bound），并对通信开销更敏感，这限制了我们的分片策略：
 
@@ -260,7 +275,7 @@ $$T_\text{ICI comms} > T_\text{HBM comms} \rightarrow \frac{W_\text{hbm}}{W_\tex
 
 <p markdown=1 class="takeaway">**要点：** 在生成期间，我们唯一的选择是模型并行的变体。我们的目标是移动激活值，而不是更大的KV缓存或参数。当我们的批处理大小较大时，我们进行模型并行直到FLOPs-ICI约束（$F / \alpha$）。当我们的批处理大小较小时，我们可以通过更多模型分片来改善延迟（以适度的吞吐量为代价）。当我们想要进行超过KV头数的模型分片时，我们也可以沿批处理维度对KV进行分片。</p>
 
-### 分片KV缓存
+### 分片KV缓存 {#sharding-the-kv-cache}
 
 **我们还有一个额外的数据结构需要分片——KV缓存。** 同样，我们几乎总是倾向于避免复制缓存，因为它是注意力延迟的主要来源。为此，我们首先沿头维度（head dimension）对KV进行Megatron分片。这限制在 $K$ 路分片，因此对于头数较少的模型，我们尽可能多地分片头维度，然后沿批处理维度进行分片，即 $\text{KV}[2, B_Z, S, K_Y, H]$。这意味着KV缓存是完全分布式的。
 
@@ -331,7 +346,7 @@ $$T_\text{ICI comms} > T_\text{HBM comms} \rightarrow \frac{W_\text{hbm}}{W_\tex
 
 <p markdown=1 class="takeaway">**要点总结：** 对于延迟敏感、高吞吐量的服务，我们通常必须将预填充和生成分离到不同的服务器中，预填充以批处理大小1运行，生成则将许多并发请求一起批处理。</p>
 
-### 连续批处理
+### 连续批处理 {#continuous-batching}
 
 上述问题（2）引出了**连续批处理**的概念。我们优化并编译：
 
@@ -342,7 +357,7 @@ $$T_\text{ICI comms} > T_\text{HBM comms} \rightarrow \frac{W_\text{hbm}}{W_\tex
 
 {% include figure.liquid path="assets/img/continuous-batching.gif" class="img-fluid" %}
 
-### 前缀缓存
+### 前缀缓存 {#prefix-caching}
 
 由于预填充计算量大且受计算限制（留给我们更少的优化空间），降低其成本的最佳方法之一是减少执行量。因为大语言模型是自回归的，查询["I", "like", "dogs"]和["I", "like", "cats"]产生的键值缓存在前两个令牌上是相同的。这意味着，原则上，如果我们先计算"I like dogs"的缓存，然后计算"I like cats"的缓存，我们只需要执行1/3的计算。我们可以通过重用缓存来节省大部分工作。这在几个特定情况下尤其强大：
 
@@ -357,7 +372,7 @@ $$T_\text{ICI comms} > T_\text{HBM comms} \rightarrow \frac{W_\text{hbm}}{W_\tex
 
 {% include figure.liquid path="assets/img/prefix-caching-trie.png" class="img-fluid" caption="<b>Figure:</b> 实现为LRU前缀树的KV前缀缓存。我们可以通过共享前缀来避免重复的KV内存。来源：<a href=\"https://research.character.ai/optimizing-inference/?ref=blog.character.ai\">Character.ai博客</a>。" %}
 
-### 让我们看一个实现：JetStream
+### 让我们看一个实现：JetStream {#let-s-look-at-an-implementation-jetstream}
 
 Google已经开源了一个实现此逻辑的库，名为[JetStream](https://github.com/google/JetStream)。服务器有一组"预填充引擎"和"生成引擎"，通常位于不同的TPU切片上，由一个单独的控制器协调。预填充发生在"[预填充线程](https://github.com/AI-Hypercomputer/JetStream/blob/c0f83127c16d7861cacc560303a28404c6cbb24c/jetstream/core/orchestrator.py#L499)"中，而生成发生在"[生成线程](https://github.com/AI-Hypercomputer/JetStream/blob/c0f83127c16d7861cacc560303a28404c6cbb24c/jetstream/core/orchestrator.py#L629)"中。我们还有一个"[传输线程](https://github.com/AI-Hypercomputer/JetStream/blob/c0f83127c16d7861cacc560303a28404c6cbb24c/jetstream/core/orchestrator.py#L592)"，负责协调将键值缓存从预填充切片复制到生成切片。
 

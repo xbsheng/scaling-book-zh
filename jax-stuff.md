@@ -2,7 +2,7 @@
 layout: distill
 title: "Programming TPUs in JAX"
 # permalink: /main/
-description: "How to use JAX to program TPUs efficiently! Much of this section is taken from <a href='https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html'>here</a>. You can run the code examples in this section with free TPUs on <a href='https://colab.sandbox.google.com/'>Google Colab</a>."
+description: "How to use JAX to program TPUs efficiently! Much of this section is taken from <a href='https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html'>here</a>. You can run the code examples in this section with free TPUs on <a href='https://colab.research.google.com/'>Google Colab</a>."
 date: 2025-02-04
 future: true
 htmlwidgets: true
@@ -99,7 +99,7 @@ JAX 支持三种多设备编程理念：
 
 <h3 id="auto-sharding-mode">自动分片模式</h3>
 
-`jax.jit` 在 JAX 内部扮演两个角色。顾名思义，它将函数“即时”编译为字节码（通过 XLA/HLO/LLO），从而加快运行速度。但如果输入是分片的，或者用户指定了 `in_sharding` 或 `out_sharding`，它还会让 XLA 将计算分布在多个设备上，并根据需要添加通信。例如，下面展示了如何使用 `jax.jit` 编写一个分片矩阵乘法：
+`jax.jit` 在 JAX 内部扮演两个角色。顾名思义，它通过 XLA 即时编译函数，从而加快运行速度。但如果输入是分片的，或者用户指定了 `in_shardings` 或 `out_shardings`，它还会让 XLA 将计算分布在多个设备上，并根据需要添加通信。例如，下面展示了如何使用 `jax.jit` 编写一个分片矩阵乘法：
 
 ```py
 import jax
@@ -233,7 +233,7 @@ print(jax.typeof(out))  # bfloat16[8@X,8192@Y]
 
 自动模式和显式模式可以通过 `jax.sharding.auto_axes` 和 `jax.sharding.explicit_axes` API 组合使用。这是一个[很棒的文档](https://docs.jax.dev/en/latest/notebooks/explicit-sharding.html)可以阅读获取更多信息。
 
-<h3 id="manual-sharding-mode-via-shard_map">通过 shard_map 的手动分片模式</h3>
+<h3 id="manual-sharding-mode-via-shard-map">通过 shard_map 的手动分片模式</h3>
 
 虽然 Shardy 是“编译器掌控”模式，但 JAX [shard_map](https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html) 则将一切交到您手中。您像在 jax.jit 中一样指定输入的分片，然后显式编写所有通信。`jax.jit` 为您提供程序的全局跨设备视图，而 `shard_map` 则为您提供本地的逐设备视图。
 

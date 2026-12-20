@@ -132,7 +132,7 @@ $$
 
 {% include figure.liquid path="assets/img/matmul-flops.gif" class="img-fluid" %}
 
-### 前向和反向浮点运算量
+### 前向和反向浮点运算量 {#forward-and-reverse-flops}
 
 在训练过程中，我们并不特别关注给定矩阵乘法的结果；我们真正关心的是其导数。这意味着在反向传播过程中，我们会执行显著更多的浮点运算。
 
@@ -246,7 +246,7 @@ $$\small{\frac{\textrm{attention FLOPs}}{\textrm{matmul FLOPs}} = \frac{12BT^2NH
 
 因此，关键的结论是：**只有在 T > 8D 时，点积注意力浮点运算数在训练中才开始占主导地位**。对于 D ~ 8k 的情况，这大约对应于 64K 个词元。这有些道理，因为这意味着随着 MLP 规模的增加，注意力浮点运算数的相对重要性会降低。对于大模型，注意力机制的二次计算成本实际上并不是长上下文训练的巨大障碍。然而，对于较小的模型，即使是例如 Gemma-27B，D=4608，这意味着注意力机制在序列长度约为 37k 时开始占主导地位。<d-footnote>请注意，一些现代开源模型引入了局部注意力或其他优化来降低注意力成本，并改变了这个性能瓶颈。</d-footnote> Flash Attention 也有助于缓解长上下文的成本，我们在[附录 A](#appendix-a-how-does-flash-attention-work)中会简要讨论。
 ## Miscellaneous Math
-### 稀疏性与混合专家模型
+### 稀疏性与混合专家模型 {#sparsity-and-mixture-of-experts}
 
 我们不得不简要讨论混合专家模型（Mixture of Experts, MoE）<d-cite key="moe"></d-cite>，它用一组可动态路由的独立MLP替代了标准Transformer中单一的密集MLP块。在**第一近似**下，**MoE本质上是一个每层包含E个MLP块的普通密集模型**，而非仅有一个。每个token激活这些专家中的$k$个，通常$k \ll E$。比例$E / k$被称为稀疏度（sparsity），通常介于8到64之间（例如[DeepSeek v3](https://arxiv.org/pdf/2412.19437)有效参数为$k=8$, $E=256$）。相较于密集版本，这使参数量增加$O(E)$倍，同时每个token激活的参数总量仅扩大$k$倍。
 
@@ -254,7 +254,7 @@ $$\small{\frac{\textrm{attention FLOPs}}{\textrm{matmul FLOPs}} = \frac{12BT^2NH
 
 与密集模型相比，MoE引入了新的通信开销，主要是两次AllToAll操作（分别位于MoE块前后），用于将token路由至正确专家并将其结果回传至原设备。<d-footnote>技术上讲，这仅发生在数据或序列分片沿专家所在轴分布时。</d-footnote> 但如前一节所述，对于双向环状拓扑，单次AllToAll的开销仅为等效AllGather操作的1/4。
 
-### 梯度检查点
+### 梯度检查点 {#gradient-checkpointing}
 
 反向传播算法以计算换内存。若不要求反向传播需$$O(n_\text{layers}^2)$$次浮点运算（FLOPs），**则要求$$O(n_\text{layers})$$的内存**来保存前向传播生成的所有中间激活值。尽管这优于二次计算开销，但内存消耗惊人：以$$B * T=4M$$（每批400万token）、L=64、D=8192的模型为例，若完全避免冗余反向计算，需保存约$$2 * 20 * B * T * D * L = 84TB$$的bfloat16格式激活值。其中20源于对上述Transformer图中每个中间节点的大致统计，例如：
 
@@ -269,7 +269,7 @@ $$\frac{df}{dx} = \exp(g(x)) \cdot \frac{dg}{dx}$$
 
 此列举并不全面。在JAX框架中，这些策略通常通过`jax.remat`/`jax.checkpoint`控制（详见[此处文档](https://jax.readthedocs.io/en/latest/_autosummary/jax.checkpoint.html)）。
 
-### 键值缓存（KV Cache）
+### 键值缓存（KV Cache） {#key-value-kv-caching}
 
 如[第7章](../inference)所述，LLM推理包含两个关键阶段：预填充（prefill）与生成（generation）。
 
@@ -394,7 +394,7 @@ $$4 \; B \, T^{2} \, N \, H.$$
 
 <h3 markdown=1 class="next-section">第四部分到此结束！第五部分（关于Transformer训练的扩展），[请点击这里](../training)！</h3>
 ## Appendix
-### 附录A：Flash Attention 如何工作？
+### 附录A：Flash Attention 如何工作？ {#appendix-a-how-does-flash-attention-work}
 
 传统上反对将Transformer扩展到非常长上下文的理由是，注意力机制的浮点运算次数（FLOPs）和内存使用量会随着上下文长度的增加呈二次方增长。虽然注意力机制的QK点积的形状确实是$[B, T, S, N]$，其中B是批次大小（batch size），T和S分别是Q和K序列的维度，N是头的数量（number of heads），但这一说法带有一些重要的注意事项：
 

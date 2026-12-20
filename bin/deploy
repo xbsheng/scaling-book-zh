@@ -103,7 +103,8 @@ export JEKYLL_ENV=production
 # Install dependencies
 bundle install
 
-# Build site
+# Prepare pinned upstream figures and styles, then build the site.
+bash bin/fetch-assets
 bundle exec jekyll build
 
 # Delete and move files

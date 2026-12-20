@@ -152,7 +152,7 @@ with jax.profiler.trace("/tmp/tensorboard"):
 
 虽然分享分析数据有些困难，但[此处](https://ui.perfetto.dev/#!/?s=fa9f13b487bde622707c1a503f9227c34594760a)提供了一个 Perfetto 链接，其中至少包含一个简单 Transformer 的跟踪查看器组件。[此 Colab](https://colab.research.google.com/drive/1_6krERgtolH7hbUIo7ewAMLlbA4fqEF8?usp=sharing) 可让您生成完整的 JAX/TensorBoard 跟踪数据并进行交互。
 
-### 跟踪查看器
+### 跟踪查看器 {#trace-viewer}
 
 **跟踪查看器可能是分析器中最有用的部分。** 下面的示例展示了一个带有标注部分的简单 Transformer。名称来源于代码中提供的标签。
 
@@ -166,7 +166,7 @@ with jax.profiler.trace("/tmp/tensorboard"):
 
 <p markdown=1 class="takeaway">**提示：** 您可以使用“视频游戏”式控件来导航跟踪查看器，使用 A/D 左右平移，使用 W/S 缩放。这些控件使导航变得更加容易。</p>
 
-### 如何解读 XLA 操作
+### 如何解读 XLA 操作 {#how-to-read-an-xla-op}
 
 HLO 其实并不难读，而且它对于理解上述跟踪中某个特定部分对应什么非常有帮助。这里有一个名为 fusion.3 的操作示例。
 
@@ -202,7 +202,7 @@ HLO 其实并不难读，而且它对于理解上述跟踪中某个特定部分�
 
 分块会影响将张量块加载到 VMEM 的效率，有时 XLA 会在程序中引入副本，对张量进行“重新分块”或“重新布局”，有时会产生显著的开销。<d-footnote>JAX 提供了一个<a href="https://docs.jax.dev/en/latest/notebooks/layout.html">实验性功能</a>来解决这个问题，它允许 XLA 计算程序输入的“首选”布局。当您使用 `jax.jit` 对程序进行“即时”编译时，通常会传入“模拟”输入来告知 JAX 期望的形状和数据类型。这些输入通常也携带了可能并非最优的分块信息。作为替代，您可以将输入布局指定为 AUTO，`jax.jit` 将返回经过即时编译的程序所偏好的布局。然后您可以显式地以该布局加载张量，以避免在程序中引发副本。</d-footnote>
 
-### 图查看器
+### 图查看器 {#graph-viewer}
 
 虽然上面的一些融合运算看起来很复杂，但 XLA 图查看器使它们更容易解析。例如，这是一个相当复杂的融合运算的视图：
 
@@ -210,7 +210,7 @@ HLO 其实并不难读，而且它对于理解上述跟踪中某个特定部分�
 
 仔细研究大量的 HLO 图并尝试将 HLO 操作映射到您正在分析的代码中非常有帮助。将鼠标悬停在一个框上，通常会看到定义该函数的代码行。
 
-### 查看一个（接近）真实的分析示例
+### 查看一个（接近）真实的分析示例 {#looking-at-a-real-ish-example-profile}
 
 [此 Colab](https://colab.research.google.com/drive/1_6krERgtolH7hbUIo7ewAMLlbA4fqEF8?usp=sharing) 包含一个用于模拟 Transformer 的示例分析数据。如果您赶时间，[这里](https://ui.perfetto.dev/#!/?s=fa9f13b487bde622707c1a503f9227c34594760a)是一个至少可以查看跟踪查看器的 Perfetto 链接。我比平时更费心地用 `jax.named_scope` 调用标注了跟踪数据，以便您识别正在发生的事情。
 
@@ -244,7 +244,7 @@ HLO 其实并不难读，而且它对于理解上述跟踪中某个特定部分�
 
 我点击了 Q 投影操作，它使用了一个形状为 [d<sub>model</sub> = 8192, n<sub>heads</sub> = 32, d<sub>qkv</sub> = 256] 的矩阵 $$W_Q$$。我们沿着注意力头维度使用 Megatron 分片方式。尝试进行同样的计算，看看这些操作应该需要多长时间。
 
-### 内存分析
+### 内存分析 {#memory-profile}
 
 内存分析（Memory Profile）可以轻松查看程序内存随时间的变化情况。这对于调试内存溢出（OOM）问题很有帮助。您可以看到这里大约有 7.5GB 分配给了模型参数，还有约 8.5GB 空闲。因此我们还可以在内存中放入更多内容。
 

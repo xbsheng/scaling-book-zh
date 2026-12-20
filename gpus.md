@@ -118,7 +118,7 @@ _styles: >
 
 **CUDA核心调度也更灵活：** SM的运行有点像多线程CPU，因为它们可以同时“调度”多个程序（**warp**）（每个SM最多64个），但每个_Warp调度器_在每个时钟周期只执行单个程序。<d-footnote>调度在给定SM上的warp被称为“驻留”的。</d-footnote> Warp调度器会自动在活动的warp之间切换，以隐藏内存加载等I/O操作。相比之下，TPU通常是单线程的。
 
-### 内存
+### 内存 {#memory}
 
 除了计算单元，GPU还有一个内存层次结构，最大的是HBM（主GPU内存），然后是一系列较小的缓存（L2、L1/SMEM、TMEM、寄存器内存）。
 
@@ -135,7 +135,7 @@ _styles: >
   * HBM容量从Volta的32GB大幅增加到Blackwell（B200）的192GB。
   * 从HBM到CUDA张量核心的带宽称为HBM带宽或内存带宽，在H100上约为3.35TB/s，在B200上约为9TB/s。
 
-### GPU规格摘要
+### GPU规格摘要 {#summary-of-gpu-specs}
 
 以下是近期型号的GPU规格摘要。给定GPU的变体在SM数量、时钟速度和FLOPs方面略有不同。这里是内存容量数据：
 
@@ -159,6 +159,8 @@ _styles: >
 
 我们排除了B100，因为它没有大规模生产。<d-footnote>虽然NVIDIA生产了B100一代，但它们只被短暂地销售和生产，据称是由于设计缺陷，使其无法接近其声称的规格运行。它们在热量和功耗问题的影响下难以达到峰值FLOPs。</d-footnote> 一些规格取决于GPU的确切版本，因为NVIDIA GPU不像TPU那样标准化。
 
+### GPU 与 TPU 的芯片级对照 {#gpus-vs-tpus-at-the-chip-level}
+
 这里有一张有用的备忘单，比较了GPU和TPU的组件：
 
 |              GPU              |     TPU     |              功能              |
@@ -168,6 +170,10 @@ _styles: >
 |           CUDA核心           |   VPU ALU   |               SIMD ALU                |
 |        SMEM（L1缓存）        |    VMEM     |       快速片上缓存内存       |
 |          张量核心          |     MXU     |      �
+### 测验 1：GPU 芯片 {#quiz-1-gpu-hardware}
+
+同一块芯片上的共享内存、寄存器与 HBM 分别适合保存哪类张量？用一个分块矩阵乘法举例，说明复用同一批权重如何减少 HBM 流量。可对照上面的芯片结构与带宽表。
+
 ## Networking
 网络是GPU和TPU差异最大的领域之一。如前所述，TPU以2D或3D环面拓扑连接，每个TPU仅与相邻TPU相连。这意味着两个TPU之间的消息传递必须经过中间的每一个TPU，并迫使我们在网格上只能使用统一的通信模式。虽然这在某些方面带来不便，但同时也意味着每个TPU的链路数量恒定，我们可以扩展到任意规模的TPU "pod"而不损失带宽。
 
@@ -175,7 +181,7 @@ _styles: >
 
 {% include figure.liquid path="assets/gpu/superpod-diagram.png" class="img-fluid" caption="<b>图：</b>典型H100网络示意图。一组8个GPU通过NVSwitch（也称NVLink交换机）连接成节点或NVLink域，这些节点通过交换式InfiniBand结构相互连接。H100在NVLink域内每GPU出口带宽约450GB/s，每个节点到IB网络的出口带宽为400GB/s。" %}
 
-### 节点层面
+### 节点层面 {#at-the-node-level}
 
 GPU节点是一个小型单元，通常包含8个GPU（GB200中可达72个），通过全对全、全带宽、低延迟的NVLink互连。<d-footnote>NVLink被描述为一种增强版PCIe连接，具有低延迟和低协议开销，但未为可扩展性/容错性设计；而InfiniBand更类似以太网，专为大型有损网络设计。</d-footnote>每个节点包含多个高带宽NVSwitch，用于在所有本地GPU间交换数据包。实际的节点级拓扑随时间变化很大，包括每节点交换机数量，但对于H100，我们有每节点4个NVSwitch，GPU以`5 + 4 + 4 + 5`链路模式连接，如图所示：
 
@@ -191,7 +197,7 @@ GPU节点是一个小型单元，通常包含8个GPU（GB200中可达72个），
 
 Blackwell（B200）拥有8 GPU节点。GB200NVL72支持更大的72 GPU NVLink域。我们将展示8 GPU和72 GPU系统的详细信息。
 
-### 测验2：GPU节点
+### 测验2：GPU节点 {#quiz-2-gpu-nodes}
 
 以下是更多关于网络的问答题。我认为实际推导这些题目特别有用，因为它们能让你深入理解实际通信模式。
 
@@ -260,7 +266,7 @@ Blackwell（B200）拥有8 GPU节点。GB200NVL72支持更大的72 GPU NVLink域
 
 <p markdown=1 class="takeaway">**要点**：GB200 NVL72 SuperPod 大幅增加了节点尺寸和特定节点的出站带宽，这显著改变了我们的性能天花板。</p>
 
-### 测验 3：节点级别之上
+### 测验 3：节点级别之上 {#quiz-3-beyond-the-node-level}
 
 **问题 1 [胖树拓扑]：** 使用上面的 DGX H100 示意图，计算整个 1024 GPU Pod 在节点级别的等分带宽。证明链路带宽的选择确保了全等分带宽。*提示：确保同时计算链路带宽和交换机带宽。*
 
@@ -268,10 +274,10 @@ Blackwell（B200）拥有8 GPU节点。GB200NVL72支持更大的72 GPU NVLink域
 
 **答案：** 让我们逐个组件进行计算：
 
-* 首先，每个节点有 8 条 400Gbps NDR IB 电缆连接到叶交换机，为每个节点提供 `8 * 400 / 8 = 400 GB/s` 到叶交换机的带宽。我们有 8 台叶交换机，每台带宽为 3.2TB/s（64 条 400 GBps 链路），但我们只能使用 64 个端口中的 32 个从 SU 接收数据，所以对于 32 个节点来说是 `32 * 400 / 8 = 12.8TB/s`，同样正好是 400GB/s 每个节点。
-* 然后在脊级别，我们有 `8 * 16 * 2` 条 400Gbps NDR IB 电缆将每个 SU 连接到脊，为每个 SU 提供 `8 * 16 * 2 * 400 / 8 = 12.8 TB/s` 到叶的带宽。这同样是每个节点 400GB/s。我们有 16 台脊交换机，每台带宽为 3.2TB/s，总共 `16 * 3.2 = 51.2 TB/s`，对于 128 个节点来说，同样是 400GB/s。
+* 首先，每个节点有 8 条 400Gbps NDR IB 电缆连接到叶交换机，为每个节点提供 `8 * 400 / 8 = 400 GB/s` 到叶交换机的带宽。我们有 8 台叶交换机，每台带宽为 3.2TB/s（64 条 400 Gbps 链路），但我们只能使用 64 个端口中的 32 个从 SU 接收数据，所以对于 32 个节点来说是 `8 * 32 * 400 / 8 = 12.8 TB/s`，同样正好是 400GB/s 每个节点。
+* 然后在脊级别，我们有 `8 * 16 * 2` 条 400Gbps NDR IB 电缆将每个 SU 连接到脊，为每个 SU 提供 `8 * 16 * 2 * 400 / 8 = 12.8 TB/s` 到脊交换机的带宽。这同样是每个节点 400GB/s。我们有 16 台脊交换机，每台带宽为 3.2TB/s，总共 `16 * 3.2 = 51.2 TB/s`，对于 128 个节点来说，同样是 400GB/s。
 
-因此，如果我们以任何方式将节点对半分开，节点间的每 GPU 带宽将是 400GB/s。每个组件都恰好具有确保胖树所需的带宽。
+因此，如果我们以任何方式将节点对半分开，每个节点到另一半节点的出口带宽将是 400GB/s。每个组件都恰好具有确保胖树所需的带宽。
 
 {% enddetails %}
 
@@ -289,7 +295,7 @@ Blackwell（B200）拥有8 GPU节点。GB200NVL72支持更大的72 GPU NVLink域
 ## How Do Collectives Work on GPUs?
 GPU可以执行与TPU完全相同的集合操作：ReduceScatter、AllGather、AllReduce和AllToAll。与TPU不同，这些操作的工作方式取决于它们是在节点级别（通过NVLink）还是在更高级别（通过InfiniBand）执行。这些集合操作由NVIDIA在[NVSHMEM](https://developer.nvidia.com/nvshmem)和[NCCL](https://developer.nvidia.com/nccl)（发音为"nickel"）库中实现。NCCL已在此处开源[链接](https://github.com/NVIDIA/nccl)。尽管NCCL根据延迟要求和拓扑结构使用多种实现方式（[详情](https://github.com/NVIDIA/nccl/issues/1415#issuecomment-2310650081)），但从现在开始，我们将讨论在交换树状拓扑上理论最优的模型。
 
-### 节点内集合操作
+### 节点内集合操作 {#intra-node-collectives}
 
 **AllGather或ReduceScatter：** 对于节点级别的AllGather或ReduceScatter，你可以像TPU那样围绕环进行操作，在每一跳使用GPU间全带宽。将GPU任意排序，并使用GPU间全带宽沿环发送数组的一部分。<d-footnote>你也可以认为每个GPU向其他$N - 1$个GPU各发送其大小为$\text{bytes} / N$的块，总共传输$(N - 1) * N * bytes / N$字节数据，这给出了相同的结果。</d-footnote>每一跳的成本是$T_\text{hop} = \text{bytes} / (N * \text{GPU出口带宽})$，因此总成本为
 
@@ -354,7 +360,7 @@ $$T_\text{SHARP AR通信} = \frac{\text{字节数}}{\text{GPU出口带宽}}$$
 
 <p markdown=1 class="takeaway">**要点：** 理论上，NVIDIA SHARP（在大多数NVIDIA交换机上可用）应将对$B$字节的AllReduce成本从大约$2 * B / W$降低到$B / W$。然而，在实践中我们只看到带宽大约30%的提升。由于纯AllReduce在LLM中相当罕见，这用处不大。</p>
 
-### 跨节点集合操作
+### 跨节点集合操作 {#cross-node-collectives}
 
 当我们超出节点级别时，成本会更加微妙。当在树状结构上执行归约时，你可以自底向上考虑归约，首先在节点内，然后在叶子层，最后在主干层，每一层使用常规算法。特别是对于AllReduce，你可以看到这允许我们通信更少的数据，因为我们在节点级别AllReduce之后，只需向叶子节点出口$B$字节，而不是$B * N$。
 
@@ -385,6 +391,10 @@ $$T_\text{AG或RS通信} = \text{字节数} \cdot \max_{\text{深度 i}}\left[\f
 {% enddetails %}
 
 **其他集合操作：** AllReduce的成本仍然是上述的2倍，
+### 测验 4：集合通信 {#quiz-4-collectives}
+
+设同样大小的缓冲区分别做 AllGather 和 AllReduce，比较通信轮数。再考虑跨节点链路成为瓶颈时，该用 GPU 的 NVLink 带宽还是节点的 InfiniBand 出口带宽估算时间。
+
 ## Rooflines for LLM Scaling on GPUs
 现在让我们来看看这一切的目标：理解GPU上LLM扩展的屋顶线模型（roofline）。这部分内容将作为TPU训练章节[此处](../training)的补充。与那里相同，我们的目标是分析不同并行策略下的总计算时间 $T_\text{math}$ 和通信时间 $T_\text{comms}$，并理解在何时会出现 $T_\text{comms} > T_\text{math}$。和之前一样，我们仅考虑包含以下操作的MLP（多层感知机）模块：
 
@@ -404,7 +414,7 @@ $$\text{MLP}(x) \equiv x[B, D] *_D W_\text{in}[D, F] \cdot_F W_\text{out}[F, D]$
 
 我们将像分析TPU那样，查看**数据并行（data parallelism）、张量并行（tensor parallelism）、流水线并行（pipeline parallelism）、专家并行（expert parallelism）**及其组合的计算通信屋顶线。在本节的其余部分，我们将重点分析H100在特定计算场景下的屋顶线。GB200-NVL72具有相同的整体屋顶线，但由于节点出口带宽更大，有时瓶颈可能出现在节点级别。
 
-### 数据并行
+### 数据并行 {#data-parallelism}
 
 如前所述，DP（数据并行）和ZeRO分片在反向传播中涉及权重AllReduce或ReduceScatter + AllGather操作。由于这两者开销相同，为了在纯数据并行或FSDP（*不启用网络内归约*）中成为计算受限，对于每一层，在反向传播中，拥有一个大小为X的维度时，我们有：
 
@@ -445,9 +455,9 @@ $$T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot DF \cdot (X-1)}{X \cdot W_\text
 
 其中X是节点数，$N = 8 \cdot X$。那么对于一个稠密模型，我们有 $B / N > \alpha \cdot (X - 1) / X$，或例如 $B / N > \text{1237}$，这是上述值的一半。你会相当频繁地看到2路数据并行，就是因为这个原因。
 
-<p markdown=1 class="takeaway">**要点总结：** 数据并行和ZeRO分片在H100或B200上成为计算受限的条件是，每个GPU的批次大小约为2500个token（假设完美重叠和FLOPs利用率）。对于MoE模型，这个值按 $E / k$（总参数与激活参数的比率）倍增加。当进行少量数据并行时，临界批次大小会降低。</p>
+<p markdown=1 class="takeaway">**要点总结：** 数据并行和ZeRO分片达到计算受限需要每块 H100 约 2,500 个 token，跨节点的 B200 约需 5,600 个 token（假设完美重叠和FLOPs利用率）。对于MoE模型，这个值按 $E / k$（总参数与激活参数的比率）倍增加。当进行少量数据并行时，临界批次大小会降低。</p>
 
-### 张量并行
+### 张量并行 {#tensor-parallelism}
 
 张量并行需要在激活值上进行AllGather和ReduceScatter操作，我们需要将这些操作与MLP的浮点运算（FLOPs）重叠。换句话说，在前向传播中，我们有：
 
@@ -463,7 +473,7 @@ $$Y < \frac{F \cdot W_\text{collective}}{C}$$
 
 <p markdown=1 class="takeaway">**要点总结：** 对于前馈维度为F、大小为Y的轴进行张量并行，当 $Y > F / 2475$ 时会变为通信受限，这通常将我们限制在仅节点内张量并行，或最多2节点张量并行。</p>
 
-### 专家并行
+### 专家并行 {#expert-parallelism}
 
 正如我们上面已经提到的，混合专家（MoE）模型的模型权重增加了E倍，但浮点运算（FLOPs）只增加了k倍，这使得数据并行变得明显更加困难。我们可以通过沿着专家维度对权重进行分片来缓解这个问题，即 W<sub>in</sub>[E<sub>Z</sub>, D, F]。为了执行MLP模块，我们需要引入2次AllToAll操作，将激活值发送到对应的专家。
 
@@ -479,7 +489,7 @@ $$T_\text{comms} = \frac{4 \cdot B \cdot D \cdot (Z-8)}{W \cdot Z} \cdot \min\le
 
 <p markdown=1 class="takeaway">**要点总结：** 如果 $F < 8 * C / W_\text{node}$，专家并行可以跨越1-2个节点，其成本与张量并行相似（略低）；或者如果 $F > 8 * C / W_\text{node}$，我们可以进行大量的专家并行（最多 $E$ 个节点），且成本相对较低。</p>
 
-### 流水线并行
+### 流水线并行 {#pipeline-parallelism}
 
 流水线并行将层跨节点拆分，通信成本极低，因为我们每隔几层只发送小型微批次（microbatch）的激活值。历史上，流水线饱受"流水线气泡（pipeline bubbles）"困扰，但随着新的零气泡流水线方法的出现，通常可以避免这个问题。
 
@@ -505,7 +515,7 @@ $$T_\text{per-layer comms} \approx 1.5 \cdot \frac{2BD}{W \cdot N_\text{layers}}
 
 **关于延迟的注意事项：** 如前所述，即使消息相当大，GPU也难以实现完整的AllReduce带宽。这意味着即使我们理论上可以跨多个节点扩展例如专家并行的AllToAll，我们也可能难以达到总带宽的50%。这意味着我们确实尝试将张量并行（TP）或专家并行（EP）保持在较少数量的节点内，以最小化延迟开销。
 
-### 示例
+### 示例 {#examples}
 
 **DeepSeek是怎么做的？** 作为参考，[DeepSeek V3](https://arxiv.org/abs/2412.19437) 使用2048个H800 GPU进行训练，其配置为：
 
@@ -523,11 +533,24 @@ $$T_\text{per-layer comms} \approx 1.5 \cdot \frac{2BD}{W \cdot N_\text{layers}}
 
 由于这也是一个稠密模型，因此总的来说这些操作相当简单。16路PP将数据并行AllReduce的成本降低了16倍，这有助于我们降低临界批次大小。
 
-### GPU上LLM扩展的总结
+### GPU上LLM扩展的总结 {#tldr-of-llm-scaling-on-gpus}
 
 让我们退一步，对目前学到的内容进行一个总体概述：
 
-* **数据并行或FSDP（ZeRO-1/3）需要每个GPU大约2500个token的本地
+- 按 H100 的出口带宽估算，数据并行或 FSDP 需要每块 GPU 约 2,500 个 token 才接近计算受限。B200 的算力和跨节点带宽比例不同，需按新口径计算。
+- 张量并行优先利用节点内的带宽；超出节点后，应重新估算通信成本。
+- 流水线并行降低了每个阶段内的数据并行通信范围，但要用足够的微批次覆盖空闲气泡。
+
+### 测验 5：LLM Roofline {#quiz-5-llm-rooflines}
+
+假设 H100 的 BF16 稠密峰值为 990 TFLOPs/s，节点内单 GPU 出口带宽为 450 GB/s，跨节点按约 400 GB/s 估算。请比较两种通信条件下的计算/通信比，并说明为什么选择张量并行的规模时还要考虑层宽和拓扑。
+
+{% details 查看提示 %}
+
+$990 \times 10^{12} / (450 \times 10^9) = 2200$ FLOPs/字节，按 400 GB/s 计算约为 2475。这个比值可代入前面的训练估算。真实速度还随通信算法、并行布局和有效算力变化。
+
+{% enddetails %}
+
 ## Acknowledgements and Further Reading
 本章内容得到了众多GPU专家的大力帮助，特此致谢：
 
@@ -550,7 +573,9 @@ $$T_\text{per-layer comms} \approx 1.5 \cdot \frac{2BD}{W \cdot N_\text{layers}}
 * [HuggingFace超大规模训练指南](https://huggingface.co/spaces/nanotron/ultrascale-playbook)：一份关于GPU上大语言模型并行（LLM Parallelism）的指南，是本章的部分灵感来源。
 * [从第一性原理出发让深度学习运行如飞](https://horace.io/brrr_intro.html)：一份更侧重GPU和PyTorch的大语言模型Roofline与性能工程教程。
 * [康奈尔大学GPU架构理解网站](https://cvw.cac.cornell.edu/gpu-architecture)：一本与本书类似的指南，更具体地比较了GPU与CPU的内部结构。
-## Appendix A: How does this change with GB200?
+## 附录 {#appendix}
+
+### Appendix A: How does this change with GB200?
 Blackwell架构引入了一系列重大的网络改进，包括**NVLink 5**，其总NVLink带宽提升了一倍（900GB/s）。B200仍然采用8 GPU节点，与H100相同，但**GB200系统**（结合了B200 GPU与Grace CPU）则引入了更大的NVLink域（NVL72为72个GPU，理论上可达576个）。这种更大的NVLink域也有效提升了节点的出口带宽，从而降低了节点层级以上的**集合通信成本**。
 
 {% include figure.liquid path="assets/gpu/b200-node.png" class="img-small" caption="<b>图：</b>GB200 NVL72单元构成示意图，包含18个交换机和72个GPU。" %}
@@ -564,7 +589,7 @@ Blackwell架构引入了一系列重大的网络改进，包括**NVLink 5**，�
 如图所示，单个节点的出口带宽提升至 `4 * 18 * 400 / 8 = 3.6TB/s`，而H100系统中仅为400GB/s。由于芯片的**每秒浮点运算次数（FLOPs）** 也同步翻倍，这使得有效的跨节点**理论带宽上限**提升了约4倍。现在我们可能开始需要担心，性能瓶颈是出现在节点层级，还是出现在**扩展（Scale-out）** 层级。
 
 **Grace Hopper:** NVIDIA还销售**GH200**和**GB200**系统，它们将一定数量的GPU与一个Grace CPU配对。例如，GH200包含1个H200 GPU和1个Grace CPU，而GB200系统则包含2个B200 GPU和1个Grace CPU。这种系统的一个优势在于，CPU通过全带宽的NVLink连接（称为**NVLink C2C**）与GPU相连，因此您拥有极高的CPU到GPU带宽，这对于将参数**卸载到主机内存**非常有用。换言之，对于任何给定GPU，访问主机内存的带宽与访问另一个GPU的**高带宽内存（HBM）** 带宽是相同的。
-## Appendix B: More networking details
+### Appendix B: More networking details
 这是NVLink 4开关的示意图。它共有64个NVLink4端口（每个端口使用2个物理通道），并配备一个大型交叉开关处理通道间切换。相比之下，TPU使用带有可动态重配置镜面的光开关。
 
 {% include figure.liquid path="assets/gpu/nvlink4.png" class="img-fluid" caption="<b>图：</b>单个NVLink4开关的底层视图。" %}
@@ -593,6 +618,6 @@ TPU v5p带宽（1个轴）：
 
 **关于AllToAll成本的更多信息：**
 
-在此，我们可以比较近似值 $\min(K / Z) * (Z - 1) / Z$ 与真实值 $(1 - ((Z - 1) / Z) ** K) * (Z - 1) / Z$。除了在 $Z$ 值较小的情况下，两者非常接近。
+在此，我们可以比较近似值 $\min(K / Z, 1) * (Z - 1) / Z$ 与真实值 $(1 - ((Z - 1) / Z) ** K) * (Z - 1) / Z$。除了在 $Z$ 值较小的情况下，两者非常接近。
 
 {% include figure.liquid path="assets/gpu/all-to-all-approx.png" class="img-fluid" caption="<b>图：</b>随着分片数量的增加，不规则AllToAll的近似成本与真实成本的比较。" %}

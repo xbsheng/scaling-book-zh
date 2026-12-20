@@ -124,6 +124,8 @@ _styles: >
 *特别鸣谢James Bradbury与Blake Hechtman对本书核心思想的贡献。*
 
 <h3 markdown=1 class="next-section">闲言少叙，[点击这里进入第1节](roofline)了解TPU屋顶线分析。</h3>
+英文原书保留最新公式与硬件修订。请对照 [上游 2026-12-14 快照](https://github.com/jax-ml/scaling-book/tree/d2226ce30967ea8374661c899b552fd8832bf459)。
+
 ## Links to Sections
 *本系列篇幅可能超出必要长度，但我们希望这不会让您望而却步。前三章是预备知识，若您已熟悉相关内容可选择跳过，不过它们介绍了后续使用的符号体系。最后三部分可能最具实践价值，因为它们解释了如何处理真实模型。*
 
